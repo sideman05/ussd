@@ -1,0 +1,247 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  OPERATOR
+}
+
+enum VehicleType {
+  BODA
+  BAJAJI
+  PICKUP
+  TRUCK
+}
+
+enum DriverStatus {
+  OFFLINE
+  AVAILABLE
+  OFFERED_JOB
+  ASSIGNED
+  IN_TRANSIT
+  SUSPENDED
+}
+
+enum CargoStatus {
+  PENDING
+  OFFERED
+  ASSIGNED
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+  FAILED
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REJECTED
+}
+
+enum SmsDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum RevenueStatus {
+  PENDING
+  RECORDED
+  PAID
+}
+
+enum WalletTransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  CARGO_DELIVERY
+  REFUND
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         UserRole @default(OPERATOR)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  cargo Cargo[] @relation("CargoCreatedBy")
+}
+
+model Driver {
+  id            String       @id @default(cuid())
+  name          String
+  phone         String       @unique
+  vehicleType   VehicleType
+  capacityKg    Int
+  currentArea   String?
+  routes        String       @default("")
+  status        DriverStatus @default(OFFLINE)
+  trustScore    Int          @default(70)
+  completedJobs Int          @default(0)
+  cancelledJobs Int          @default(0)
+  plateNumber   String?
+  nationalId    String?
+  isVerified    Boolean      @default(false)
+  walletBalance Int          @default(0)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  assignedCargo  Cargo[]         @relation("AssignedDriver")
+  offers         Offer[]
+  deliveryEvents DeliveryEvent[]
+  wallet         DriverWallet?
+  transactions   WalletTransaction[]
+
+  @@index([status])
+  @@index([vehicleType])
+  @@index([currentArea])
+}
+
+model Cargo {
+  id               String      @id @default(cuid())
+  code             String      @unique
+  pickupArea       String
+  dropoffArea      String
+  weightKg         Int
+  requiredVehicle  VehicleType
+  price            Int
+  commission       Int
+  driverEarning    Int
+  customerPhone    String
+  customerName     String?
+  receiverPhone    String?
+  description      String?
+  status           CargoStatus @default(PENDING)
+  otp              String
+  assignedDriverId String?
+  createdById      String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  assignedDriver Driver?         @relation("AssignedDriver", fields: [assignedDriverId], references: [id])
+  createdBy      User?           @relation("CargoCreatedBy", fields: [createdById], references: [id])
+  offers         Offer[]
+  deliveryEvents DeliveryEvent[]
+  revenue        Revenue?
+
+  @@index([status])
+  @@index([code])
+  @@index([assignedDriverId])
+  @@index([createdById])
+}
+
+model Offer {
+  id               String      @id @default(cuid())
+  cargoId          String
+  driverId         String
+  status           OfferStatus @default(PENDING)
+  score            Float
+  sentAt           DateTime    @default(now())
+  respondedAt      DateTime?
+  expiresAt        DateTime
+  smsMessageId     String?
+
+  cargo  Cargo  @relation(fields: [cargoId], references: [id], onDelete: Cascade)
+  driver Driver @relation(fields: [driverId], references: [id])
+
+  @@unique([cargoId, driverId])
+  @@index([status])
+  @@index([expiresAt])
+  @@index([cargoId])
+  @@index([driverId])
+}
+
+model DeliveryEvent {
+  id        String   @id @default(cuid())
+  cargoId   String
+  driverId  String?
+  eventType String
+  note      String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  cargo  Cargo   @relation(fields: [cargoId], references: [id], onDelete: Cascade)
+  driver Driver? @relation(fields: [driverId], references: [id])
+
+  @@index([cargoId])
+  @@index([driverId])
+  @@index([eventType])
+}
+
+model SmsLog {
+  id                String       @id @default(cuid())
+  direction         SmsDirection
+  phone             String
+  message           String
+  provider          String       @default("africastalking")
+  providerMessageId String?
+  status            String
+  rawPayload        Json?
+  createdAt         DateTime     @default(now())
+
+  @@index([phone])
+  @@index([createdAt])
+  @@unique([direction, providerMessageId])
+}
+
+model USSDSession {
+  id          String   @id @default(cuid())
+  sessionId   String   @unique
+  phoneNumber String
+  serviceCode String
+  text        String
+  lastMenu    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([phoneNumber])
+}
+
+model DriverWallet {
+  id        String   @id @default(cuid())
+  driverId  String   @unique
+  balance   Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+}
+
+model WalletTransaction {
+  id            String                @id @default(cuid())
+  driverId      String
+  type          WalletTransactionType
+  amount        Int
+  description   String?
+  cargoCode     String?
+  balanceBefore Int
+  balanceAfter  Int
+  createdAt     DateTime              @default(now())
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@index([type])
+  @@index([createdAt])
+}
+
+model Revenue {
+  id               String        @id @default(cuid())
+  cargoId          String        @unique
+  deliveryAmount   Int
+  commissionAmount Int
+  driverAmount     Int
+  status           RevenueStatus @default(RECORDED)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  cargo Cargo @relation(fields: [cargoId], references: [id], onDelete: Cascade)
+}
